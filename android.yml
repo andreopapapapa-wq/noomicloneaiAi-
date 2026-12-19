@@ -1,0 +1,102 @@
+name: Build Momentum APK
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+
+  android:
+
+    name: Godot Android 32 + 64 bit
+
+    runs-on: ubuntu-latest
+
+    container:
+      image: barichello/godot-ci:4.4.1
+
+    env:
+      GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /tmp/momentum-debug.keystore
+      GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+      GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check Godot version
+        run: |
+          godot --version
+
+      - name: Prepare export templates and editor settings
+        run: |
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mkdir -p "$HOME/.config/godot"
+
+          # В контейнерах GitHub Actions HOME отличается от /root.
+          # Нужны и шаблоны экспорта, и editor_settings (пути к Android SDK/JDK).
+          if [ "$HOME" != "/root" ]; then
+            cp -r /root/.local/share/godot/export_templates/. \
+              "$HOME/.local/share/godot/export_templates/"
+
+            if [ -d /root/.config/godot ]; then
+              cp -r /root/.config/godot/. "$HOME/.config/godot/"
+            fi
+          fi
+
+      - name: Create debug keystore
+        run: |
+          keytool -genkeypair \
+            -keystore /tmp/momentum-debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Create build folder
+        run: mkdir -p build
+
+      - name: Import Godot project
+        run: |
+          # Импорт иногда возвращает ненулевой код даже при успехе;
+          # реальные ошибки проявятся на экспорте.
+          godot --headless --editor --path . --import || true
+
+      - name: Export Android APK
+        run: |
+          godot --headless \
+            --path . \
+            --export-debug "Android" \
+            build/Momentum.apk
+
+      - name: Check APK
+        run: |
+          test -s build/Momentum.apk
+          ls -lh build/Momentum.apk
+
+      - name: Verify ARMv7
+        run: |
+          unzip -Z1 build/Momentum.apk | grep 'lib/armeabi-v7a/'
+
+      - name: Verify ARM64
+        run: |
+          unzip -Z1 build/Momentum.apk | grep 'lib/arm64-v8a/'
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+
+        with:
+          name: Momentum-Universal-APK
+          path: build/Momentum.apk
+          retention-days: 30
+          if-no-files-found: error
